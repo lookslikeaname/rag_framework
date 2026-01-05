@@ -32,3 +32,11 @@ I engineered a custom `RAG` class that implements a **Dynamic Device Placement S
     2.  **Cross-Encoder Reranking:** Uses `Qwen/Qwen3-Reranker` to score document relevance based on Log-Probabilities of "yes/no" tokens.
 * **Low-Level Implementation:** Manual implementation of pooling layers (`last_token_pool`) and logit computation, bypassing black-box abstractions for better control.
 * **Format Support:** Native support for PDF and TXT files using `LangChain` loaders.
+
+## 📊 Technical Details
+|Component | Implementation | Reason
+| :--- | :--- | :--- |
+| Vector Store | FAISS (IndexFlatIP) | CPU-optimized, exact search for high precision. | 
+| Embedder | Qwen-Embedding-0.6B | Lightweight, high-performance dense vector generation. | 
+| Reranker | Qwen-Reranker-0.6B | CausalLM-based classification for superior ranking over cosine similarity.
+| Memory Strategy | Explicit .to('cpu') / .to('cuda') | Prevents VRAM saturation during the retrieval phase.
