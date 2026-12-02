@@ -1,42 +1,46 @@
-# Hardware-Aware RAG Framework: Modular & Memory Optimized
+# Two-Stage Retrieval for RAG: Dense Search + LLM Reranking
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.1-orange)
 ![FAISS](https://img.shields.io/badge/Vector_Store-FAISS_CPU-yellow)
 ![Transformers](https://img.shields.io/badge/HuggingFace-Transformers-green)
 
-A fully functional **Retrieval-Augmented Generation (RAG)** pipeline built from scratch using PyTorch. Unlike standard high-level implementations (e.g., pure LangChain chains), this project focuses on **explicit memory management** and **architecture control** to run modern LLM pipelines on resource-constrained hardware (e.g., Google Colab T4 with 15GB VRAM).
+The retrieval part of a **Retrieval-Augmented Generation (RAG)** pipeline, built from scratch with PyTorch and Transformers. Instead of high-level chains (e.g., pure LangChain), the embedding, pooling and reranking logic is written by hand, so every step is explicit and easy to change. The whole pipeline runs on a single Google Colab T4 GPU.
 
-## 🛑 The Challenge: GPU Memory Bottlenecks
+## How It Works
 
-Running a complete RAG pipeline typically requires loading three distinct models simultaneously into VRAM:
-1.  **Embedding Model:** To vectorize queries.
-2.  **Reranker Model:** To refine search results.
-3.  **LLM (Generator):** To generate the answer.
+A custom `RAG` class covers the lifecycle: Document Loading $\to$ Splitting $\to$ Indexing $\to$ Retrieval $\to$ Reranking.
 
-On a standard 15GB GPU, loading all these (especially with a 7B+ parameter LLM) triggers immediate **OOM (Out Of Memory)** errors. Quantization helps, but often degrades retrieval quality or introduces compatibility issues.
+1.  **Dense Retrieval:** `Qwen/Qwen3-Embedding-0.6B` + FAISS (`IndexFlatIP`) for fast candidate generation. Queries get a task instruction, as recommended for Qwen3-Embedding; documents are embedded without it.
+2.  **Cross-Encoder Reranking:** `Qwen/Qwen3-Reranker-0.6B` scores every (query, document) pair by the probability of the "yes" token and reorders the top-100 candidates.
 
-## ⚡ The Solution: Hardware-Aware Pipeline
+##  Key Features
 
-I engineered a custom `RAG` class that implements a **Dynamic Device Placement Strategy**:
+* **Low-Level Implementation:** Manual `last_token_pool` (with left/right padding handling) and yes/no logit scoring instead of black-box wrappers.
+* **Two-Stage Filtering:** Cheap dense search for recall, then an LLM-based reranker for precision.
+* **Format Support:** PDF and TXT files via `LangChain` loaders, chunked with `RecursiveCharacterTextSplitter` (500 chars, 125 overlap).
 
-* **CPU Offloading:** The **Vector Search (FAISS)** and **Embedding generation** are strictly offloaded to the CPU or managed dynamically.
-* **Sequential Loading:** The pipeline ensures that heavy tensor operations for retrieval do not compete for VRAM with the generation process.
-* **Two-Stage Retrieval:** Implemented a robust "Search-then-Rerank" logic to maximize context relevance without overloading the context window.
-
-## 🛠️ Key Features
-
-* **Custom RAG Class:** A modular Python class encapsulating the entire lifecycle: Document Loading $\to$ Splitting $\to$ Indexing $\to$ Retrieval $\to$ Reranking.
-* **Two-Stage Filtering:**
-    1.  **Dense Retrieval:** Uses `Qwen/Qwen3-Embedding` + FAISS (IndexFlatIP) for fast candidate generation.
-    2.  **Cross-Encoder Reranking:** Uses `Qwen/Qwen3-Reranker` to score document relevance based on Log-Probabilities of "yes/no" tokens.
-* **Low-Level Implementation:** Manual implementation of pooling layers (`last_token_pool`) and logit computation, bypassing black-box abstractions for better control.
-* **Format Support:** Native support for PDF and TXT files using `LangChain` loaders.
-
-## 📊 Technical Details
+## Technical Details
 |Component | Implementation | Reason
 | :--- | :--- | :--- |
-| Vector Store | FAISS (IndexFlatIP) | CPU-optimized, exact search for high precision. | 
-| Embedder | Qwen-Embedding-0.6B | Lightweight, high-performance dense vector generation. | 
-| Reranker | Qwen-Reranker-0.6B | CausalLM-based classification for superior ranking over cosine similarity.
-| Memory Strategy | Explicit .to('cpu') / .to('cuda') | Prevents VRAM saturation during the retrieval phase.
+| Vector Store | FAISS (IndexFlatIP) | Exact search, cosine similarity on normalized vectors. |
+| Embedder | Qwen3-Embedding-0.6B | Lightweight, strong dense embeddings. |
+| Reranker | Qwen3-Reranker-0.6B | CausalLM-based relevance scoring, more precise than cosine similarity. |
+| Hardware | Single Colab T4 (15GB) | Both 0.6B models fit on the GPU together. |
+
+## Usage
+
+Open `RAG framework.ipynb` in Google Colab with a T4 runtime. The demo uses three public reports from arXiv (DeepSeek-V3, DeepSeek-R1, Gemini 1.5); the notebook downloads them automatically.
+
+```python
+rag = RAG()  # GPU if available, otherwise CPU
+rag.build_index(["deepseek_v3_tech_report.pdf", "deepseek_r1.pdf", "gemini_1.5.pdf"])
+
+candidates = rag.search("what is the attention mechanism used in deepseek-v3", k=100)
+scores = rag.rerank("what is the attention mechanism used in deepseek-v3", candidates)
+```
+
+## Next Steps
+
+- [ ] Generation step: pass the reranked context to an LLM.
+- [ ] Evaluation: Hit@k / MRR before and after reranking on a small set of questions.
